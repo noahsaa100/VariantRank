@@ -14,6 +14,27 @@ describe('bestPracticeDocumentParser', () => {
     });
   });
 
+  it('finds CSV headers after dashboard title rows', async () => {
+    const parsed = await parseBestPracticeDocument({
+      fileName: 'dashboard.csv',
+      buffer: Buffer.from([
+        ',,,,',
+        ',,Ecommerce Scorecard,,',
+        ',,,,',
+        'ID,Evaluation,Description,Why is it important?,Notes',
+        'C001,Good,Checkout clearly shows delivery costs,Prevents surprises,Verified in cart',
+      ].join('\n')),
+    });
+
+    expect(parsed.rows).toHaveLength(1);
+    expect(parsed.rows[0]).toMatchObject({
+      row: 3,
+      description: 'Checkout clearly shows delivery costs',
+      rationale: 'Prevents surprises',
+      guidance: 'Verified in cart',
+    });
+  });
+
   it('parses criteria arrays from JSON', async () => {
     const parsed = await parseBestPracticeDocument({
       fileName: 'research.json',

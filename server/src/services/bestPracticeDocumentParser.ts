@@ -41,8 +41,8 @@ const HEADER_ALIASES = {
   notApplicable: ['n/a', 'na', 'not applicable'],
 } as const;
 
-function normalizeHeader(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+function normalizeHeader(value: unknown): string {
+  return String(value ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
 function findHeader(headers: string[], aliases: readonly string[]): number {
@@ -96,7 +96,7 @@ async function parseWorkbook(buffer: Buffer): Promise<ParsedBestPracticeDocument
 
   for (const worksheet of workbook.worksheets) {
     if (worksheet.actualRowCount < 2) continue;
-    const headerSearchLimit = Math.min(10, worksheet.actualRowCount);
+    const headerSearchLimit = Math.min(100, worksheet.actualRowCount);
     let headerRowNumber = 1;
     let headers: string[] = [];
     for (let rowNumber = 1; rowNumber <= headerSearchLimit; rowNumber += 1) {
@@ -156,10 +156,15 @@ function parseCsv(text: string): string[][] {
 
 function parseCsvDocument(text: string): ParsedBestPracticeDocument {
   const records = parseCsv(text);
-  const headers = records.shift() ?? [];
-  const rows = records.map((values, index) => {
+  const headerRowIndex = records.findIndex((candidate) => (
+    findHeader(candidate, HEADER_ALIASES.description) >= 0
+    || findHeader(candidate, HEADER_ALIASES.title) >= 0
+  ));
+  if (headerRowIndex < 0) return { rows: [], sections: ['CSV'], format: 'CSV' };
+  const headers = records[headerRowIndex];
+  const rows = records.slice(headerRowIndex + 1).map((values, index) => {
     const record = Object.fromEntries(headers.map((header, column) => [header, values[column] ?? '']));
-    return rowFromRecord(record, 'CSV', index + 2);
+    return rowFromRecord(record, 'CSV', headerRowIndex + index + 2);
   }).filter((row): row is NeutralBestPracticeRow => Boolean(row));
   return { rows, sections: ['CSV'], format: 'CSV' };
 }
