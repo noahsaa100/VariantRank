@@ -24,6 +24,15 @@ Put the generated value in `.env` as `POSTGRES_PASSWORD`. Also set:
 - `ANTHROPIC_API_KEY` to the production API key
 - `AI_ASSIST_ENABLED=true` when AI-assisted analysis is required
 
+Create the HTTP Basic Authentication credentials before starting the client:
+
+```sh
+sudo apt-get install -y apache2-utils
+htpasswd -c .htpasswd USERNAME
+```
+
+The password file is mounted into nginx and deliberately excluded from Git.
+
 Then validate and start the stack:
 
 ```sh
