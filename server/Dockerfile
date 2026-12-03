@@ -1,4 +1,4 @@
-FROM node:20-bullseye-slim AS build
+FROM mcr.microsoft.com/playwright:v1.65.1-noble AS build
 
 WORKDIR /app
 
@@ -12,10 +12,11 @@ COPY src ./src
 RUN npx prisma generate
 RUN npm run build
 
-FROM node:20-bullseye-slim AS runtime
+FROM mcr.microsoft.com/playwright:v1.65.1-noble AS runtime
 
 WORKDIR /app
 ENV NODE_ENV=production
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
@@ -27,4 +28,6 @@ COPY --from=build /app/dist ./dist
 
 EXPOSE 3001
 
-CMD ["node", "dist/index.js"]
+USER pwuser
+
+CMD ["sh", "-c", "npx prisma migrate deploy && node dist/index.js"]
