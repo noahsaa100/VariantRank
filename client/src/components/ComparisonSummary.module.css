@@ -4,13 +4,39 @@
   padding: clamp(1.25rem, 3vw, 2rem);
   background: var(--color-accent);
   color: var(--cake-black);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.summaryHeading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-3);
 }
 
 .summary h3 {
-  margin: 0 0 var(--space-3);
+  margin: 0;
   font-size: clamp(1.25rem, 2vw, 1.75rem);
   font-weight: 600;
   letter-spacing: -0.04em;
+}
+
+.copyButton {
+  flex: 0 0 auto;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-sm);
+  padding: 0.35rem 0.65rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.copyButton:hover {
+  background: rgb(0 0 0 / 8%);
 }
 
 .summary p {
@@ -18,5 +44,7 @@
   margin: 0;
   font-size: 0.95rem;
   line-height: 1.7;
+  user-select: text;
+  -webkit-user-select: text;
 }
 

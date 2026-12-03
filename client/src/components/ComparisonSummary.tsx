@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react';
 import type { Variant } from '../types';
 import styles from './ComparisonSummary.module.css';
 import { humanizeFinding } from '../utils/findings';
@@ -78,13 +79,51 @@ function evidenceExamples(evidence: EcommerceEvidence, limit: number): string[] 
 }
 
 export function ComparisonSummary({ variants, narrative }: ComparisonSummaryProps) {
+  const summaryRef = useRef<HTMLParagraphElement>(null);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+
   if (variants.length === 0) return null;
+
+  async function copySummary() {
+    const text = summaryRef.current?.textContent?.trim();
+    if (!text) return;
+
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.append(textarea);
+      textarea.select();
+      const copied = document.execCommand('copy');
+      textarea.remove();
+      if (!copied) {
+        setCopyStatus('failed');
+        return;
+      }
+    }
+
+    setCopyStatus('copied');
+    window.setTimeout(() => setCopyStatus('idle'), 1800);
+  }
+
+  const copyControl = (
+    <button className={styles.copyButton} type="button" onClick={() => void copySummary()}>
+      {copyStatus === 'copied' ? 'Copied' : copyStatus === 'failed' ? 'Copy failed' : 'Copy text'}
+    </button>
+  );
 
   if (narrative) {
     return (
       <section className={styles.summary} aria-labelledby="comparison-summary-title">
-        <h3 id="comparison-summary-title">{variants.length > 1 ? 'Why this ranked higher' : 'Performance summary'}</h3>
-        <p>{narrative}</p>
+        <div className={styles.summaryHeading}>
+          <h3 id="comparison-summary-title">{variants.length > 1 ? 'Why this ranked higher' : 'Performance summary'}</h3>
+          {copyControl}
+        </div>
+        <p ref={summaryRef}>{narrative}</p>
       </section>
     );
   }
@@ -116,8 +155,11 @@ export function ComparisonSummary({ variants, narrative }: ComparisonSummaryProp
 
     return (
       <section className={styles.summary} aria-labelledby="comparison-summary-title">
-        <h3 id="comparison-summary-title">Performance summary</h3>
-        <p>
+        <div className={styles.summaryHeading}>
+          <h3 id="comparison-summary-title">Performance summary</h3>
+          {copyControl}
+        </div>
+        <p ref={summaryRef}>
           This page scored {winner.totalScore.toFixed(1)}, performing strongest in {formatList(strongestCategories)}.
           {evidenceText}{limitationText}
         </p>
@@ -202,8 +244,11 @@ export function ComparisonSummary({ variants, narrative }: ComparisonSummaryProp
 
   return (
     <section className={styles.summary} aria-labelledby="comparison-summary-title">
-      <h3 id="comparison-summary-title">Why this ranked higher</h3>
-      <p>
+      <div className={styles.summaryHeading}>
+        <h3 id="comparison-summary-title">Why this ranked higher</h3>
+        {copyControl}
+      </div>
+      <p ref={summaryRef}>
         Variant #{winner.rank} ranked first by {margin.toFixed(1)} points. {leadReason}{evidenceReason}.
         {specificEvidence}{cakeEvidenceText} Variant #{runnerUp.rank} remained competitive by {competitiveReason}.
         {runnerEvidenceText}{runnerCakeEvidenceText}{opportunityText}{fieldContext}

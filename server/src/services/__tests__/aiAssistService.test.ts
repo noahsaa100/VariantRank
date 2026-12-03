@@ -69,4 +69,32 @@ describe('aiAssistService Anthropic transport', () => {
     await expect(classifyPrimaryCtaWithAi('Buy now', 'directPurchase')).resolves.toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('retries a rate-limited Anthropic request after the supplied retry delay', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        type: 'error',
+        error: { type: 'rate_limit_error', message: 'Too many input tokens.' },
+      }), { status: 429, headers: { 'retry-after': '0' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        content: [{
+          type: 'tool_use',
+          name: 'return_json',
+          input: {
+            actionType: 'action',
+            commitmentLevel: 'high',
+            riskReduction: { present: false, cues: [] },
+            confidence: 0.9,
+            reasoning: 'Clear purchase action.',
+          },
+        }],
+      }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { classifyPrimaryCtaWithAi } = await import('../aiAssistService');
+    const result = await classifyPrimaryCtaWithAi('Buy now', 'directPurchase');
+
+    expect(result).toMatchObject({ primaryCtaText: 'Buy now', source: 'ai' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });

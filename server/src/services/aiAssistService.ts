@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
+  AI_ASSIST_MAX_CONCURRENT_REQUESTS,
   AI_ASSIST_MAX_TOKENS,
   AI_ASSIST_MODEL,
   AI_ASSIST_TIMEOUT_MS,
@@ -52,6 +53,25 @@ export interface AiUsageTracker {
 }
 
 const aiUsageStorage = new AsyncLocalStorage<AiUsageTracker>();
+let activeAiRequests = 0;
+const aiRequestWaiters: Array<() => void> = [];
+
+async function acquireAiRequestSlot(): Promise<() => void> {
+  if (activeAiRequests >= AI_ASSIST_MAX_CONCURRENT_REQUESTS) {
+    await new Promise<void>((resolve) => aiRequestWaiters.push(resolve));
+  } else {
+    activeAiRequests += 1;
+  }
+
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const next = aiRequestWaiters.shift();
+    if (next) next();
+    else activeAiRequests -= 1;
+  };
+}
 
 export function createAiUsageTracker(): AiUsageTracker {
   return {
@@ -141,70 +161,99 @@ async function requestAiJson(
     return null;
   }
 
+  const releaseSlot = await acquireAiRequestSlot();
   const activeTracker = aiUsageStorage.getStore();
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? AI_ASSIST_TIMEOUT_MS);
+  const timeoutMs = options.timeoutMs ?? AI_ASSIST_TIMEOUT_MS;
 
   try {
-    const res = await fetch(`${ANTHROPIC_API_BASE_URL}/messages`, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': process.env.ANTHROPIC_API_KEY ?? '',
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
-        model: AI_ASSIST_MODEL,
-        max_tokens: options.maxTokens ?? AI_ASSIST_MAX_TOKENS,
-        system: systemPrompt,
-        messages: [{ role: 'user', content: userPrompt }],
-        tools: [{
-          name: 'return_json',
-          description: 'Return the requested structured JSON result.',
-          input_schema: options.inputSchema ?? { type: 'object', additionalProperties: true },
-        }],
-        tool_choice: { type: 'tool', name: 'return_json' },
-      }),
+    const body = JSON.stringify({
+      model: AI_ASSIST_MODEL,
+      max_tokens: options.maxTokens ?? AI_ASSIST_MAX_TOKENS,
+      system: systemPrompt,
+      messages: [{ role: 'user', content: userPrompt }],
+      tools: [{
+        name: 'return_json',
+        description: 'Return the requested structured JSON result.',
+        input_schema: options.inputSchema ?? { type: 'object', additionalProperties: true },
+      }],
+      tool_choice: { type: 'tool', name: 'return_json' },
     });
 
-    if (!res.ok) {
-      const errorBody = await res.text().catch(() => '');
-      console.warn(`Anthropic request failed (${res.status}): ${errorBody.slice(0, 300)}`);
-      return null;
-    }
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), timeoutMs);
+      let res: Response;
+      try {
+        res = await fetch(`${ANTHROPIC_API_BASE_URL}/messages`, {
+          method: 'POST',
+          signal: controller.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': process.env.ANTHROPIC_API_KEY ?? '',
+            'anthropic-version': '2023-06-01',
+          },
+          body,
+        });
+      } finally {
+        clearTimeout(timeout);
+      }
 
-    const data = (await res.json()) as AnthropicMessageResponse;
-    if (activeTracker) {
-      activeTracker.requestCount += 1;
-      activeTracker.inputTokens += data.usage?.input_tokens ?? 0;
-      activeTracker.outputTokens += data.usage?.output_tokens ?? 0;
-      activeTracker.cacheWriteTokens += data.usage?.cache_creation_input_tokens ?? 0;
-      activeTracker.cacheReadTokens += data.usage?.cache_read_input_tokens ?? 0;
+      if (!res.ok) {
+        const errorBody = await res.text().catch(() => '');
+        console.warn(`Anthropic request failed (${res.status}): ${errorBody.slice(0, 300)}`);
+        if (res.status !== 429 || attempt === 2) return null;
+
+        const retryAfterHeader = res.headers.get('retry-after');
+        const retryAfterMsHeader = res.headers.get('retry-after-ms');
+        const retryAfterSeconds = retryAfterHeader ? Number(retryAfterHeader) : Number.NaN;
+        const retryAfterMs = retryAfterMsHeader === null ? Number.NaN : Number(retryAfterMsHeader);
+        const retryAfterDate = retryAfterHeader && Number.isNaN(retryAfterSeconds)
+          ? Date.parse(retryAfterHeader)
+          : Number.NaN;
+        const retryDelayMs = Number.isFinite(retryAfterMs)
+          ? retryAfterMs
+          : Number.isFinite(retryAfterSeconds)
+            ? retryAfterSeconds * 1000
+            : Number.isFinite(retryAfterDate)
+              ? retryAfterDate - Date.now()
+              : 2_000 * (attempt + 1);
+        await new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.min(retryDelayMs, 120_000))));
+        continue;
+      }
+
+      const data = (await res.json()) as AnthropicMessageResponse;
+      if (activeTracker) {
+        activeTracker.requestCount += 1;
+        activeTracker.inputTokens += data.usage?.input_tokens ?? 0;
+        activeTracker.outputTokens += data.usage?.output_tokens ?? 0;
+        activeTracker.cacheWriteTokens += data.usage?.cache_creation_input_tokens ?? 0;
+        activeTracker.cacheReadTokens += data.usage?.cache_read_input_tokens ?? 0;
+      }
+      const toolResult = data.content?.find((block) =>
+        block.type === 'tool_use'
+        && block.name === 'return_json'
+        && block.input
+        && typeof block.input === 'object'
+        && !Array.isArray(block.input));
+      if (toolResult?.input && typeof toolResult.input === 'object' && !Array.isArray(toolResult.input)) {
+        return toolResult.input as Record<string, unknown>;
+      }
+      // Fallback for models that ignore tool choice.
+      const content = data.content
+        ?.filter((block) => block.type === 'text' && typeof block.text === 'string')
+        .map((block) => block.text)
+        .join('');
+      if (!content) return null;
+      const parsed = parseJsonObject(content);
+      if (!parsed) console.warn(`Anthropic returned non-JSON content: ${content.slice(0, 240)}`);
+      return parsed;
     }
-    const toolResult = data.content?.find((block) =>
-      block.type === 'tool_use'
-      && block.name === 'return_json'
-      && block.input
-      && typeof block.input === 'object'
-      && !Array.isArray(block.input));
-    if (toolResult?.input && typeof toolResult.input === 'object' && !Array.isArray(toolResult.input)) {
-      return toolResult.input as Record<string, unknown>;
-    }
-    // Fallback for models that ignore tool choice.
-    const content = data.content
-      ?.filter((block) => block.type === 'text' && typeof block.text === 'string')
-      .map((block) => block.text)
-      .join('');
-    if (!content) return null;
-    const parsed = parseJsonObject(content);
-    if (!parsed) console.warn(`Anthropic returned non-JSON content: ${content.slice(0, 240)}`);
-    return parsed;
+    return null;
   } catch (error) {
     console.warn('Anthropic request failed before a valid response:', error instanceof Error ? error.message : error);
     return null;
   } finally {
-    clearTimeout(timeout);
+    releaseSlot();
   }
 }
 
@@ -361,13 +410,17 @@ export async function generateComparisonNarrativeWithAi(input: {
     strengths: string[];
     weaknesses: string[];
     placementEvidence: string[];
+    observedOffers: string[];
+    observedEvidence: string[];
+    visualIssues: string[];
   }>;
 }): Promise<ComparisonSynthesis | null> {
   if (input.stores.length === 0) return null;
   const systemPrompt = `
-Write a clear ecommerce performance explanation for a non-technical reader. Use only the supplied scores and evidence. Do not repeat audit criteria verbatim, mention Cake, mention AI, or invent facts. For multiple stores, explain why the winner ranked higher, give 2-3 concrete examples, explain why the runner-up remained competitive, and identify one useful improvement. For one store, explain its strongest areas, give 2-3 concrete examples, and identify one useful improvement. When placementEvidence explicitly identifies where something appeared, naturally state that location; never infer placement from ordinary evidence.
+Write a balanced ecommerce comparison for a non-technical reader. Use only supplied scores and evidence. Do not repeat audit criteria verbatim, mention Cake, mention AI, or invent facts. For multiple stores, write exactly 4 concise sentences: (1) name the winner and score margin, explaining the lead with its strongest category-score advantage and concrete supporting evidence; (2) compare one meaningful observed strength from each site; (3) say how the runner-up can improve by adopting one specific observed practice from the winner that addresses the runner-up's weaker score or evidence-backed weakness; (4) say how the winner can improve by adopting one specific observed practice from the runner-up that addresses the winner's weaker score or evidence-backed weakness. Draw from all supplied evidence, including observedEvidence, strengths, weaknesses, visualIssues, placementEvidence, and category scores; consider offers, trust, CTA, delivery, returns, navigation, and shopping experience without defaulting to any one dimension. Make both recommendations concrete and reciprocal, not generic. Never suggest adding a feature as if absent when evidence shows it is present. If both stores have observedOffers, do not imply one lacks an offer or recommend generic offer borrowing; only compare or recommend changing offers when a concrete distinction or weakness is supported. Do not infer that a feature is missing merely because it was not observed. If the evidence does not establish a weakness, frame the borrowed practice as a potential enhancement, not a defect. For one store, explain its strongest area and one useful improvement in no more than 2 sentences. When placementEvidence explicitly identifies where something appeared, state that location; never infer placement from ordinary evidence.
+Before suggesting an improvement, cross-check all supplied strengths, weaknesses, and placementEvidence and resolve contradictions in favor of specific observed evidence. Any visible action-oriented control, including a homepage hero "Shop Now" button or link, counts as a CTA even if an automated weakness says no clear CTA was detected. Do not claim that a CTA is absent in that case. Recommend improving its prominence only when evidence explicitly says it is visually weak, obscured, or hard to notice. Never claim that an element is missing, hard to find, or should be moved when the evidence says it is present or shows its location. In particular, do not recommend moving price beside a purchase button if evidence shows the price is already beside it. Prefer a different evidence-backed weakness; if none is supported, state that no clear improvement was identified instead of inventing one.
 Also rewrite each store's evidence as up to 4 concise strengths and up to 4 concise improvements. Each item must describe what was observed, why it matters, and its verified location when available. Do not expose spreadsheet wording or raw criterion syntax.
-Return polished natural language with no ellipses, bullet fragments, raw field names or copied checklist wording. Return JSON only: {"narrative":"3-5 sentence paragraph","storeInsights":[{"url":"exact supplied URL","strengths":["..."],"improvements":["..."]}]}
+Return polished natural language with no ellipses, bullet fragments, raw field names or copied checklist wording. Keep the multiple-store narrative under 900 characters and exactly 4 sentences following the structure above. Return JSON only: {"narrative":"4 sentence paragraph","storeInsights":[{"url":"exact supplied URL","strengths":["..."],"improvements":["..."]}]}
 `;
   const payload = JSON.stringify(input);
   let json: Record<string, unknown> | null = null;
@@ -410,7 +463,7 @@ export async function analyzeVisualPageWithAi(input: {
   visualCaptures?: Array<{ label: string; screenshotBase64: string }>;
 }): Promise<VisualPageInventory | null> {
   const systemPrompt = `
-Create a reusable visual inventory of an ecommerce page from Playwright evidence and screenshots. Record only observable facts. Do not score criteria and do not invent missing content. Return compact JSON only:
+Create a reusable visual inventory of an ecommerce page from Playwright evidence and screenshots. Record only observable facts. Do not score criteria and do not invent missing content. A CTA includes any visible action-oriented button or link, including a homepage hero "Shop Now" link; it is not limited to product purchase controls such as "Add to cart". If one is visible, identify it as primaryCta and describe its actual location and visual prominence. Do not report that no CTA exists when an action-oriented control is visible. Return compact JSON only:
 {"pageType":"product|collection|cart|checkout|homepage|other","pageSummary":"...","sections":["..."],"primaryCta":{"text":null,"location":null,"prominence":null},"evidence":{"offers":[],"trust":[],"payments":[],"reviews":[],"delivery":[],"returns":[],"guarantees":[],"stock":[],"subscriptions":[],"sizeGuidance":[],"productOptions":[],"navigation":[],"popups":[],"footer":[],"accessibility":[]},"visualIssues":[],"confidence":0-1}
 Use short, specific evidence strings and include placement when visible.
 `;

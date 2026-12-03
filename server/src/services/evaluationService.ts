@@ -19,6 +19,7 @@ import {
   summarizeAiUsage,
   withAiUsageTracking,
   type AiUsageTracker,
+  type VisualPageInventory,
 } from './aiAssistService';
 import {
   createFallbackFeatures,
@@ -704,7 +705,31 @@ async function analyzeVariant(
         mobileScreenshotBase64: rendered.mobile.screenshotBase64,
         visualCaptures: rendered.desktop.visualCaptures,
       });
-      if (visualInventory) features.visualInventory = visualInventory;
+      if (visualInventory) {
+        features.visualInventory = visualInventory;
+        const observedCta = visualInventory.primaryCta.text?.trim();
+        if (observedCta && visualInventory.confidence >= 0.6) {
+          const observedDetail = analyzeCtaText(observedCta);
+          const existingCtaAnalysis = features.ctaAnalysis as CtaAnalysis;
+          const details = existingCtaAnalysis.details.some((detail) => detail.text.toLowerCase() === observedCta.toLowerCase())
+            ? existingCtaAnalysis.details
+            : [...existingCtaAnalysis.details, observedDetail];
+          features.ctaCount = Math.max(features.ctaCount, details.length, 1);
+          features.primaryCtaText = observedCta;
+          features.ctaAnalysis = {
+            ...existingCtaAnalysis,
+            ctaTexts: [...new Set([...existingCtaAnalysis.ctaTexts, observedCta])],
+            details,
+            primaryCtaText: observedCta,
+            primaryVerb: observedDetail.primaryVerb,
+            primaryCtaType: observedDetail.ctaType,
+            primaryCommitmentLevel: observedDetail.commitmentLevel,
+            actionCtaCount: details.filter((detail) => detail.ctaType === 'action').length,
+            informationalCtaCount: details.filter((detail) => detail.ctaType === 'informational').length,
+            mixedCtaCount: details.filter((detail) => detail.ctaType === 'mixed').length,
+          };
+        }
+      }
       const criterionEvaluation = await evaluateCriteriaForPage(activeCriteria, rendered, visualInventory, goalKey);
       const baselineConceptScores = applyGoalMultipliers(deriveBehaviouralScores(features, goalKey), goalKey);
       const baselineCategories = deriveCategoryScores(baselineConceptScores);
@@ -963,6 +988,38 @@ async function createEvaluationTracked(input: CreateEvaluationInput, usageTracke
             .filter((value) => /above|below|beneath|near|next to|footer|header|top|bottom|beside|under/i.test(value));
           return [...cta, ...located, ...locatedFindings];
         });
+        const observedOffers = pages.flatMap((variant) => {
+          const extractedOffers = Array.isArray(variant.features.promotionalCtaTexts)
+            ? variant.features.promotionalCtaTexts.filter((value): value is string => typeof value === 'string')
+            : [];
+          const inventory = variant.features.visualInventory;
+          const visualOffers = inventory && typeof inventory === 'object' && !Array.isArray(inventory)
+            ? (inventory as VisualPageInventory).evidence.offers
+            : [];
+          return [...extractedOffers, ...visualOffers];
+        });
+        const visualIssues = pages.flatMap((variant) => {
+          const inventory = variant.features.visualInventory;
+          return inventory && typeof inventory === 'object' && !Array.isArray(inventory)
+            ? (inventory as VisualPageInventory).visualIssues
+            : [];
+        });
+        const observedEvidence = pages.flatMap((variant) => {
+          const inventory = variant.features.visualInventory;
+          if (!inventory || typeof inventory !== 'object' || Array.isArray(inventory)) return [];
+          const visual = inventory as VisualPageInventory;
+          const cta = [visual.primaryCta.text, visual.primaryCta.location, visual.primaryCta.prominence]
+            .filter((value): value is string => Boolean(value?.trim()));
+          const categoryEvidence = Object.entries(visual.evidence).flatMap(([category, values]) =>
+            values.map((value) => `${category}: ${value}`),
+          );
+          return [
+            ...(visual.pageSummary ? [`${visual.pageType}: ${visual.pageSummary}`] : []),
+            ...(cta.length > 0 ? [`Primary CTA: ${cta.join(' — ')}`] : []),
+            ...visual.sections.map((section) => `Page section: ${section}`),
+            ...categoryEvidence,
+          ];
+        });
         return {
           url: store.rootUrl,
           score: store.overallScore,
@@ -973,6 +1030,9 @@ async function createEvaluationTracked(input: CreateEvaluationInput, usageTracke
             .slice(0, 4)
             .map((penalty) => penalty.rule),
           placementEvidence: [...new Set(placementEvidence)].slice(0, 8),
+          observedOffers: [...new Set(observedOffers)].slice(0, 8),
+          observedEvidence: [...new Set(observedEvidence)].slice(0, 24),
+          visualIssues: [...new Set(visualIssues)].slice(0, 6),
         };
       }),
     })
