@@ -1,12 +1,14 @@
 const API_BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:3001/api';
 
-export async function createEvaluation(payload: {
+export interface CreateEvaluationPayload {
   urls: string[];
   goal: string;
   goalDescription?: string;
   anonymousSessionId?: string;
   scanMode?: 'SINGLE_PAGE' | 'FULL_SITE';
-}) {
+}
+
+export async function createEvaluation(payload: CreateEvaluationPayload) {
   const res = await fetch(`${API_BASE}/evaluate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

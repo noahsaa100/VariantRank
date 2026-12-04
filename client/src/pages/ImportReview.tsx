@@ -15,6 +15,7 @@ import { Button } from '../components/Button';
 import { Page, PageHeader } from '../components/Page';
 import { Panel } from '../components/Panel';
 import styles from './ImportReview.module.css';
+import { useEvaluationRun } from '../context/EvaluationRunContext';
 
 const CATEGORIES: Array<{ value: ScoreCategory; label: string }> = [
   { value: 'SHOPPING_UX', label: 'Shopping UX' },
@@ -37,6 +38,8 @@ function readable(value: string): string {
 
 export function ImportReview() {
   const { importId = '' } = useParams();
+  const { status: evaluationStatus } = useEvaluationRun();
+  const evaluationRunning = evaluationStatus === 'running';
   const [review, setReview] = useState<ImportReviewData | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
@@ -124,10 +127,11 @@ export function ImportReview() {
         eyebrow="Library review"
         title={review?.import.library.name ?? 'Import review'}
         description={<><Link to="/data">Back to Data</Link> · Review every extracted check before publishing.</>}
-        actions={editable ? <Button onClick={publish} disabled={busy || proposed > 0 || approved === 0}>Publish library</Button> : undefined}
+        actions={editable ? <Button onClick={publish} disabled={busy || evaluationRunning || proposed > 0 || approved === 0}>Publish library</Button> : undefined}
       />
 
       {error && <p className={styles.error} role="alert">{error}</p>}
+      {evaluationRunning && editable && <p className={styles.error}>Publishing is temporarily locked while an evaluation is running.</p>}
       {published && <Panel tone="dark"><strong>Library version {published.version} published with {published.count} approved checks.</strong></Panel>}
 
       {review && (

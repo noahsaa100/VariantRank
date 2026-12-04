@@ -1,6 +1,7 @@
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { ButtonLink } from './Button';
 import styles from './DashboardLayout.module.css';
+import { useEvaluationRun } from '../context/EvaluationRunContext';
 
 const NAV_ITEMS = [
   { to: '/', label: 'New Evaluation' },
@@ -20,6 +21,14 @@ function getPageTitle(pathname: string): string {
 
 export function DashboardLayout() {
   const location = useLocation();
+  const { status, elapsedSeconds, resultId } = useEvaluationRun();
+  const runProgress = elapsedSeconds < 10
+    ? 8 + elapsedSeconds * 1.4
+    : elapsedSeconds < 35
+      ? 22 + (elapsedSeconds - 10) * 1.2
+      : elapsedSeconds < 75
+        ? 52 + (elapsedSeconds - 35) * 0.7
+        : Math.min(95, 80 + (elapsedSeconds - 75) * 0.2);
 
   return (
     <div className={styles.shell}>
@@ -49,7 +58,25 @@ export function DashboardLayout() {
             <p className={styles.topbarEyebrow}>Workspace</p>
             <h1 className={styles.topbarTitle}>{getPageTitle(location.pathname)}</h1>
           </div>
-          <ButtonLink to="/">Run Evaluation</ButtonLink>
+          <div className={styles.topbarActions}>
+            {status === 'running' && (
+              <Link className={styles.runProgress} to="/" aria-label={`Evaluation running for ${elapsedSeconds} seconds. View progress.`}>
+                <span className={styles.runProgressLabel}>Evaluation running · {elapsedSeconds}s</span>
+                <span className={styles.runProgressTrack}>
+                  <span className={styles.runProgressBar} style={{ width: `${runProgress}%` }} />
+                </span>
+              </Link>
+            )}
+            {status === 'succeeded' && resultId && (
+              <Link className={`${styles.runStatus} ${styles.runStatusReady}`} to={`/results/${resultId}`}>
+                Your evaluation is ready · View result
+              </Link>
+            )}
+            {status === 'failed' && (
+              <Link className={`${styles.runStatus} ${styles.runStatusError}`} to="/">Evaluation failed · View details</Link>
+            )}
+            <ButtonLink to="/">{status === 'running' ? 'View Progress' : 'Run Evaluation'}</ButtonLink>
+          </div>
         </header>
 
         <main className={styles.content}>

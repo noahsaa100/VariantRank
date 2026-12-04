@@ -7,6 +7,7 @@ import { ComparisonSummary } from '../components/ComparisonSummary';
 import { Page, PageHeader } from '../components/Page';
 import pageStyles from '../components/Page.module.css';
 import styles from './Results.module.css';
+import { useEvaluationRun } from '../context/EvaluationRunContext';
 
 export function Results() {
   const { id } = useParams<{ id: string }>();
@@ -14,6 +15,11 @@ export function Results() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const breakdownRef = useRef<HTMLDetailsElement>(null);
+  const { acknowledgeResult } = useEvaluationRun();
+
+  useEffect(() => {
+    if (id) acknowledgeResult(id);
+  }, [acknowledgeResult, id]);
 
   useEffect(() => {
     if (!id) return;
@@ -72,7 +78,11 @@ export function Results() {
         eyebrow="Evaluation complete"
         title="Results"
         description={<>Goal: <strong>{evaluation.goal}</strong> · {evaluation.variants.length} {isFullSite ? 'pages scanned' : 'variants'} · {evaluation.processingTime}ms</>}
-        actions={!isFullSite ? <div className={styles.headerActions}><Link to={`/compare?left=${evaluation.id}`}>Compare evaluations ↗</Link></div> : undefined}
+        actions={!isFullSite ? (
+          <div className={styles.headerActions}>
+            <Link className={styles.compareLink} to={`/compare?left=${evaluation.id}`}>Compare evaluations</Link>
+          </div>
+        ) : undefined}
       />
 
       {isFullSite ? (

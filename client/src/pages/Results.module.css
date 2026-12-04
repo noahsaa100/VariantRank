@@ -10,6 +10,28 @@
   gap: var(--space-4);
 }
 
+.compareLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--cake-black);
+}
+
+.compareLink::after {
+  width: 1.0625rem;
+  height: 1.625rem;
+  flex: none;
+  background: currentColor;
+  content: '';
+  mask: url('/icons/arrow-right.svg') center / contain no-repeat;
+  -webkit-mask: url('/icons/arrow-right.svg') center / contain no-repeat;
+}
+
+.compareLink:hover,
+.compareLink:focus-visible {
+  color: var(--color-accent);
+}
+
 .pageBreakdown { scroll-margin-top: var(--space-5); border: var(--border-width) solid var(--cake-black); border-radius: var(--radius-md); background: var(--cake-cream); }
 .pageBreakdown > summary { padding: 1.1rem 1.35rem; cursor: pointer; color: var(--cake-black); font-weight: 700; letter-spacing: 0.06em; list-style-position: inside; text-transform: uppercase; }
 .pageBreakdown[open] > summary { border-bottom: var(--border-width) solid var(--cake-black); }

@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { createEvaluation } from '../api/evaluations';
 import { getOrCreateSessionId } from '../utils/session';
 import { Button } from '../components/Button';
 import { SquishSwitch } from '../components/SquishSwitch';
 import { Page, PageHeader } from '../components/Page';
 import pageStyles from '../components/Page.module.css';
 import styles from './NewEvaluation.module.css';
+import { useEvaluationRun } from '../context/EvaluationRunContext';
 
 const GOALS = [
   'Lead generation',
@@ -21,22 +21,14 @@ export function NewEvaluation() {
   const [urlsText, setUrlsText] = useState('');
   const [goal, setGoal] = useState(GOALS[0]);
   const [goalDescription, setGoalDescription] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const { status, elapsedSeconds, resultId, error: runError, runEvaluation } = useEvaluationRun();
+  const loading = status === 'running';
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (!loading) {
-      setElapsedSeconds(0);
-      return undefined;
-    }
-    const startedAt = Date.now();
-    const timer = window.setInterval(() => {
-      setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
-    }, 500);
-    return () => window.clearInterval(timer);
-  }, [loading]);
+    if (status === 'succeeded' && resultId) navigate(`/results/${resultId}`, { replace: true });
+  }, [navigate, resultId, status]);
 
   const progress = !loading
     ? 0
@@ -63,27 +55,23 @@ export function NewEvaluation() {
       .filter(Boolean);
 
     if (urls.length === 0) {
-      setError('Please enter at least one URL.');
+      setValidationError('Please enter at least one URL.');
       return;
     }
 
-    setError(null);
-    setLoading(true);
+    setValidationError(null);
 
     try {
       const session = getOrCreateSessionId();
-      const evaluation = await createEvaluation({
+      await runEvaluation({
         urls: scanMode === 'FULL_SITE' ? urls.slice(0, 2) : urls,
         goal,
         goalDescription: goalDescription.trim() || undefined,
         anonymousSessionId: session,
         scanMode,
       });
-      navigate(`/results/${evaluation.id}`);
     } catch {
-      setError('Failed to run evaluation. Is the server running?');
-    } finally {
-      setLoading(false);
+      // The provider retains the failure so it remains visible across navigation.
     }
   }
 
@@ -137,7 +125,9 @@ export function NewEvaluation() {
           />
         </div>
 
-        {error && <p className={pageStyles.error}>{error}</p>}
+        {(validationError || runError) && (
+          <p className={pageStyles.error}>{validationError || `Failed to run evaluation: ${runError}`}</p>
+        )}
         <div className={styles.submitRow}>
           <Button className={styles.submit} type="submit" disabled={loading}>
             {loading ? 'Running...' : 'Run Evaluation'}

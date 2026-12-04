@@ -15,6 +15,7 @@ import { Button } from '../components/Button';
 import { Page, PageHeader } from '../components/Page';
 import { Panel } from '../components/Panel';
 import styles from './Data.module.css';
+import { useEvaluationRun } from '../context/EvaluationRunContext';
 
 function formatStatus(value: string): string {
   return value.toLowerCase().replaceAll('_', ' ').replace(/^./, (letter) => letter.toUpperCase());
@@ -22,6 +23,8 @@ function formatStatus(value: string): string {
 
 export function Data() {
   const navigate = useNavigate();
+  const { status: evaluationStatus } = useEvaluationRun();
+  const evaluationRunning = evaluationStatus === 'running';
   const [file, setFile] = useState<File | null>(null);
   const [libraryName, setLibraryName] = useState('VariantRank Best Practices');
   const [imports, setImports] = useState<BestPracticeImportJob[]>([]);
@@ -193,6 +196,9 @@ export function Data() {
       )}
 
       <Panel title="Import history">
+        {evaluationRunning && (
+          <p className={styles.empty}>An evaluation is running. Active scorecard changes are temporarily locked until it finishes.</p>
+        )}
         {imports.length === 0 ? (
           <p className={styles.empty}>No best-practice documents have been uploaded through the Data workflow.</p>
         ) : (
@@ -233,11 +239,11 @@ export function Data() {
                         >
                           {item.publishedVersion ? (
                             <>
-                              <button type="button" onClick={() => void (item.publishedVersion?.isActive ? deactivate(item) : activate(item))}>
+                              <button type="button" disabled={evaluationRunning} onClick={() => void (item.publishedVersion?.isActive ? deactivate(item) : activate(item))}>
                                 {item.publishedVersion.isActive ? 'Deactivate' : 'Activate'}
                               </button>
                               <button type="button" onClick={() => void revise(item)}>Create revision</button>
-                              <button type="button" className={styles.dangerAction} onClick={() => void remove(item)}>Delete permanently</button>
+                              <button type="button" disabled={evaluationRunning} className={styles.dangerAction} onClick={() => void remove(item)}>Delete permanently</button>
                             </>
                           ) : (
                             <>
